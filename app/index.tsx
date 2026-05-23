@@ -1,3 +1,4 @@
+import { nativeAuthPersistenceEnabled } from '@/config/firebase';
 import { useAuth } from '@/context/AuthContext';
 import { Redirect } from 'expo-router';
 import React from 'react';
@@ -5,6 +6,11 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 export default function Index() {
   const { user, loading } = useAuth();
+
+  // Debug logs to help diagnose persistence issues
+  // Remove these after debugging
+  // eslint-disable-next-line no-console
+  console.log('Index screen - nativeAuthPersistenceEnabled =', nativeAuthPersistenceEnabled, 'loading =', loading, 'user =', user?.uid);
 
   if (loading) {
     return (

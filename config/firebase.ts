@@ -11,9 +11,12 @@
  * 6. Enable Storage
  */
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getApp, getApps, initializeApp } from 'firebase/app';
+import { getAuth } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
+import { Platform } from 'react-native';
 
 const firebaseConfig = {
   apiKey: "AIzaSyAuiNPIcn8Ev01TRUuo8BkBQfBJ19rs8cw",
@@ -26,6 +29,31 @@ const firebaseConfig = {
 
 // Initialize Firebase (avoid duplicate initialization)
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+
+// Guarded/native-friendly initialization: avoid static import of
+// 'firebase/auth/react-native' which can cause Metro bundler resolution errors.
+let _auth: any;
+let _nativeAuthEnabled = false;
+if (Platform.OS !== 'web') {
+  try {
+    const { initializeAuth, getReactNativePersistence } = require('firebase/auth/react-native');
+    _auth = initializeAuth(app, {
+      persistence: getReactNativePersistence(AsyncStorage),
+    });
+    _nativeAuthEnabled = true;
+  } catch (e) {
+    // Fallback to default web auth if native module cannot be resolved
+    // (this keeps the app running while you update packages or configs)
+    // eslint-disable-next-line no-console
+    console.warn('Native firebase auth persistence not available, falling back to getAuth:', e);
+    _auth = getAuth(app);
+  }
+} else {
+  _auth = getAuth(app);
+}
+
+export const auth = _auth;
+export const nativeAuthPersistenceEnabled = _nativeAuthEnabled;
 
 // Firestore database
 export const db = getFirestore(app);

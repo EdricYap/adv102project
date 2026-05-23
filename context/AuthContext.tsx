@@ -1,7 +1,7 @@
-import app, { db } from '@/config/firebase';
+import { auth, db, nativeAuthPersistenceEnabled } from '@/config/firebase';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
     createUserWithEmailAndPassword,
-    getAuth,
     onAuthStateChanged,
     signInWithEmailAndPassword,
     signOut,
@@ -16,9 +16,7 @@ import {
     serverTimestamp,
     setDoc,
 } from 'firebase/firestore';
-import React, { createContext, useContext, useEffect, useState } from 'react';
-
-const auth = getAuth(app);
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 
 interface AuthUser {
   uid: string;
@@ -70,18 +68,67 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const EMAIL_STORE_KEY = 'smoothefade-email';
+  const PASSWORD_STORE_KEY = 'smoothefade-password';
+
+  const saveCredentials = async (email: string, password: string) => {
+    await AsyncStorage.setItem(EMAIL_STORE_KEY, email);
+    await AsyncStorage.setItem(PASSWORD_STORE_KEY, password);
+  };
+
+  const clearCredentials = async () => {
+    await AsyncStorage.removeItem(EMAIL_STORE_KEY);
+    await AsyncStorage.removeItem(PASSWORD_STORE_KEY);
+  };
+
+  const restoreCredentials = async () => {
+    const email = await AsyncStorage.getItem(EMAIL_STORE_KEY);
+    const password = await AsyncStorage.getItem(PASSWORD_STORE_KEY);
+    if (email && password) {
+      return { email, password };
+    }
+    return null;
+  };
+
+  const hasTriedRestoreRef = useRef(false);
+
   useEffect(() => {
+    // Debug: log whether native persistence was enabled and auth events
+    // eslint-disable-next-line no-console
+    console.log('AuthContext - nativeAuthPersistenceEnabled =', nativeAuthPersistenceEnabled);
+
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      // eslint-disable-next-line no-console
+      console.log('AuthContext onAuthStateChanged - fbUser =', fbUser ? fbUser.uid : null);
+
       if (fbUser) {
         setFirebaseUser(fbUser);
         const profile = await fetchUserProfile(fbUser);
         setUser(profile);
-      } else {
-        setFirebaseUser(null);
-        setUser(null);
+        setLoading(false);
+        return;
       }
+
+      if (!hasTriedRestoreRef.current) {
+        hasTriedRestoreRef.current = true;
+        const credentials = await restoreCredentials();
+        if (credentials) {
+          try {
+            await signInWithEmailAndPassword(auth, credentials.email, credentials.password);
+            return;
+          } catch (error) {
+            // eslint-disable-next-line no-console
+            console.warn('Auto sign-in failed, clearing stored credentials', error);
+            await clearCredentials();
+          }
+        }
+      }
+
+      setFirebaseUser(null);
+      setUser(null);
       setLoading(false);
     });
+
     return unsubscribe;
   }, []);
 
@@ -104,10 +151,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       description: 'New user registered',
       timestamp: serverTimestamp(),
     });
+    await saveCredentials(email, password);
   };
 
   const login = async (email: string, password: string) => {
     await signInWithEmailAndPassword(auth, email, password);
+    await saveCredentials(email, password);
   };
 
   const logout = async () => {
@@ -115,6 +164,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Clear local state immediately and sign out the current user.
       setUser(null);
       setFirebaseUser(null);
+      await clearCredentials();
       await signOut(auth);
     } catch (error) {
       console.log('Auth signOut failed:', error);
